@@ -1,7 +1,7 @@
 package main
 
 // The start screen, shown when el_poblador runs with no command (as a
-// launcher such as av starts it): choose a new game for three or four
+// launcher such as av starts it): choose a new game for two to four
 // players and name them, or continue a saved game from game.SaveDir().
 
 import (
@@ -42,7 +42,7 @@ type setupModel struct {
 	screen  setupScreen
 	cursor  int
 	saves   []savedGame
-	count   int // 3 or 4 players
+	count   int // 2, 3 or 4 players
 	inputs  []textinput.Model
 	focus   int // 0..count-1 names, count = Start
 	result  *setupResult
@@ -187,8 +187,12 @@ func (m *setupModel) updateNames(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "down", "tab":
 		return m, m.focusName((m.focus + 1) % (m.count + 1))
 	case "left", "right":
-		if m.focus == m.count { // on Start, left and right choose 3 or 4 players
-			m.count = 7 - m.count
+		if m.focus == m.count { // on Start, left and right choose 2, 3 or 4 players
+			if msg.String() == "left" {
+				m.count = 2 + (m.count-2+2)%3
+			} else {
+				m.count = 2 + (m.count-2+1)%3
+			}
 			m.focus = m.count
 			return m, nil
 		}
@@ -260,7 +264,7 @@ func (m *setupModel) View() string {
 		if m.problem != "" {
 			b.WriteString("\n" + pickStyle.Render(m.problem) + "\n")
 		}
-		b.WriteString("\n" + dimStyle.Render("Type the names (empty keeps the grey one), Tab or arrows to move,\nleft and right on Start for 3 or 4 players, Enter to start, Esc to go back.\nIn the game, 1 to 4 shows that player's hand, 0 follows the turn."))
+		b.WriteString("\n" + dimStyle.Render("Type the names (empty keeps the grey one), Tab or arrows to move,\nleft and right on Start for 2 to 4 players, Enter to start, Esc to go back.\nIn the game, 1 to 4 shows that player's hand, 0 follows the turn."))
 	}
 
 	out := b.String()
