@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"encoding/gob"
 	"fmt"
-	"git.sr.ht/~vicho/el_poblador/board"
+	"github.com/VichoReyes/el-poblador/board"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -26,6 +27,13 @@ func PhaseDiceRoll(game *Game) Phase {
 	}
 }
 
+func (p *phaseDiceRoll) Menu() RichText {
+	options := p.phaseWithOptions
+	player := &p.game.Players[p.game.PlayerTurn]
+	options.disabled = []bool{false, !slices.Contains(player.HiddenDevCards, DevCardKnight)}
+	return options.Menu()
+}
+
 func (p *phaseDiceRoll) ConfirmTurn() (Phase, EnterMode) {
 	switch p.selected {
 	case 0:
@@ -34,13 +42,18 @@ func (p *phaseDiceRoll) ConfirmTurn() (Phase, EnterMode) {
 		// Play Knight card
 		player := &p.game.Players[p.game.PlayerTurn]
 		if player.PlayDevCard(DevCardKnight) {
+			p.game.LogAction(player, " played Knight")
+			p.game.updateAwards()
+			if winner := p.game.CheckGameEnd(); winner != nil {
+				return PhaseGameEnd(p.game, winner), EnterReset
+			}
 			return PhasePlaceRobber(p.game, p), EnterReset
 		}
 		p.invalid = "You don't have a Knight card"
 		return p, EnterReplace
 	case 2:
 		// Save & Quit
-		if err := saveGameState(p.game); err != nil {
+		if err := p.game.save(); err != nil {
 			p.invalid = fmt.Sprintf("Save failed: %v", err)
 			return p, EnterReplace
 		}
@@ -71,8 +84,7 @@ func rollDice(game *Game) Phase {
 	}
 
 	if sum == 7 {
-		// TODO: discarding of > 7 cards
-		return PhasePlaceRobber(game, PhaseIdle(game))
+		return startDiscardRound(game)
 	}
 	generatedResources := game.Board.GenerateResources(sum)
 	for player, resources := range generatedResources {
@@ -96,10 +108,7 @@ func rollDice(game *Game) Phase {
 				resourceParts = append(resourceParts, fmt.Sprintf("%d %s", count, resourceType))
 			}
 
-			game.LogAction(fmt.Sprintf("%s gained %s from dice roll (%d)",
-				game.Players[playerId].RenderName(),
-				strings.Join(resourceParts, ", "),
-				sum))
+			game.LogAction(&game.Players[playerId], " gained ", strings.Join(resourceParts, ", "), " from dice roll (", sum, ")")
 		}
 	}
 	return PhaseIdle(game)
@@ -123,6 +132,7 @@ func PhaseIdleWithNotification(game *Game, notification string) Phase {
 				"Make Trade Offer",
 				"Check Trade Offers",
 				"Play Development Card",
+				"Game Stats",
 				"End Turn",
 			},
 		},
@@ -140,7 +150,9 @@ func (p *phaseIdle) ConfirmTurn() (Phase, EnterMode) {
 		return PhaseTradePool(p.game), EnterPush
 	case 3: // Play Development Card
 		return PhasePlayDevelopmentCard(p.game), EnterPush
-	case 4: // End Turn
+	case 4: // Game Stats
+		return newPhaseGameStats(p.game, p.game.PlayerTurn), EnterPush
+	case 5: // End Turn
 		return p.game.NextTurn(), EnterReset
 	default:
 		panic("Invalid option selected")
@@ -169,4 +181,15 @@ func saveGameState(g *Game) error {
 		return fmt.Errorf("write failed: %w", err)
 	}
 	return nil
+}
+
+func (g *Game) save() error {
+	if g.saveHandler == nil {
+		return saveGameState(g)
+	}
+	notice, err := g.saveHandler(g)
+	if err == nil {
+		g.saveNotice = notice
+	}
+	return err
 }

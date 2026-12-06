@@ -1,7 +1,7 @@
 package game
 
 import (
-	"git.sr.ht/~vicho/el_poblador/board"
+	"github.com/VichoReyes/el-poblador/board"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -122,9 +122,14 @@ func (p *Player) PlayDevCard(card DevCard) bool {
 	return false
 }
 
-// TotalDevCards returns the total number of development cards the player has
-func (p *Player) TotalDevCards() int {
-	return len(p.HiddenDevCards) + len(p.PlayedDevCards)
+func (p *Player) PlayedDevCardCount(card DevCard) int {
+	count := 0
+	for _, played := range p.PlayedDevCards {
+		if played == card {
+			count++
+		}
+	}
+	return count
 }
 
 // BuildRoad consumes resources and builds a road
@@ -210,15 +215,21 @@ func (p *Player) VictoryPoints(game *Game) int {
 	// Cities replace settlements, so they're worth 2 points total (not additional 2)
 	// But in this codebase cities are stored separately from settlements, so count cities as 1 additional point
 	points += game.Board.CountCities(playerID)
+	if game.LongestRoadHolder == playerID {
+		points += 2
+	}
+	if game.LargestArmyHolder == playerID {
+		points += 2
+	}
 
 	return points
 }
 
-func (p *Player) Render(s string) string {
-	style := lipgloss.NewStyle().Foreground(p.Color)
+func (p *Player) Render(s string, r *lipgloss.Renderer) string {
+	style := r.NewStyle().Foreground(p.Color)
 	return style.Render(s)
 }
 
-func (p *Player) RenderName() string {
-	return p.Render(p.Name)
+func (p *Player) RenderName(r *lipgloss.Renderer) string {
+	return p.Render(p.Name, r)
 }

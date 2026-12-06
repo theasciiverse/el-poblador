@@ -4,9 +4,21 @@ import (
 	"fmt"
 	"strings"
 
-	"git.sr.ht/~vicho/el_poblador/board"
+	"github.com/VichoReyes/el-poblador/board"
 	"github.com/charmbracelet/lipgloss"
 )
+
+// bankTradeRatio returns the player's best rate for giving this resource to the
+// bank. Access is derived from the current board, including newly built ports.
+func (g *Game) bankTradeRatio(playerID int, resource board.ResourceType) int {
+	if g.Board.HasPort(playerID, resource) {
+		return 2
+	}
+	if g.Board.HasPort(playerID, board.ResourceInvalid) {
+		return 3
+	}
+	return 4
+}
 
 // OfferStatus represents the state of a trade offer.
 type OfferStatus int
@@ -90,9 +102,9 @@ func (t *TradeOffer) String() string {
 	return fmt.Sprintf("%s for %s", offering, requesting)
 }
 
-// RenderForPool creates a rich string representation for the trade pool UI
+// textForPool creates a rich text representation for the trade pool UI
 // including offerer name (colored), target information, and offer details.
-func (t *TradeOffer) RenderForPool(g *Game, style lipgloss.Style) string {
+func (t *TradeOffer) textForPool(g *Game, style lipgloss.Style) RichText {
 	offerer := &g.Players[t.OffererID]
 	offerStr := t.String()
 
@@ -103,8 +115,7 @@ func (t *TradeOffer) RenderForPool(g *Game, style lipgloss.Style) string {
 		targetStr = g.Players[t.TargetID].Name
 	}
 
-	return fmt.Sprintf("%s → %s: %s",
-		offerer.RenderName(), targetStr, style.Render(offerStr))
+	return RichText{playerText(offerer, offerer.Name), {Text: " → " + targetStr + ": "}, {Text: offerStr, style: style}}
 }
 
 // Can a player take a given offer?

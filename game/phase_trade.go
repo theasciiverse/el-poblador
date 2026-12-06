@@ -2,9 +2,8 @@ package game
 
 import (
 	"fmt"
-	"strings"
 
-	"git.sr.ht/~vicho/el_poblador/board"
+	"github.com/VichoReyes/el-poblador/board"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -25,20 +24,14 @@ import (
 //   - Esc: Cancel and return to previous phase
 //
 // Trade Types:
-//   - Bank Trade (4:1): Offer exactly 4 of one resource for exactly 1 of another
-//   - Harbor Trade (future): Offer 3:1 or 2:1 depending on harbor access
-//   - Player Trade (future): Any combination of resources offered/requested
-//
-// Adding New Trade Types:
-//   1. Add detection function (e.g., isHarborTrade) similar to isBankTrade
-//   2. Add execution logic in validateAndExecuteTrade
-//   3. For player trades, add new phases for partner selection and negotiation
+//   - Bank Trade: Exchange one resource for another in batches at 4:1, or use a
+//     port for 3:1 (generic) or 2:1 (the port's resource). Only the turn holder can do this.
+//   - Player Trade: Other proposals become broadcast offers in the trade pool.
 //
 // Design Notes:
-//   - phaseTradeOffer has no previousPhase (always returns to phaseIdle)
 //   - Validation is deferred until complete trade is known (offer + request)
-//   - Trade type detection happens in isBankTrade, isHarborTrade (future), etc.
-//   - Both phases implement PhaseCancelable for Esc key handling
+//   - Trade type detection happens in bankTrade
+//   - Esc pops the phase stack to return to the preceding interaction
 
 type phaseTradeOffer struct {
 	game     *Game
@@ -136,27 +129,23 @@ func (p *phaseTradeOffer) BoardCursor() interface{} {
 	return nil
 }
 
-func (p *phaseTradeOffer) Menu() string {
-	var lines []string
+func (p *phaseTradeOffer) Menu() RichText {
 	player := &p.game.Players[p.getPlayerID()]
-
-	lines = append(lines, "What do you want to offer?")
-	lines = append(lines, "")
-
+	menu := plainText("What do you want to offer?\n")
 	for i, resourceType := range board.RESOURCE_TYPES {
-		amount := p.offer[resourceType]
-		maxAvailable := player.Resources[resourceType]
-
-		line := fmt.Sprintf("%s:  %d / %d", resourceType, amount, maxAvailable)
+		menu = append(menu, TextPart{Text: "\n"})
 		if i == p.selected {
-			line = player.Render("> ") + line
+			menu = append(menu, playerText(player, "> "))
 		} else {
-			line = "  " + line
+			menu = append(menu, TextPart{Text: "  "})
 		}
-		lines = append(lines, line)
+		row := fmt.Sprintf("%s:  %d / %d", resourceType, p.offer[resourceType], player.Resources[resourceType])
+		if p.getPlayerID() == p.game.PlayerTurn {
+			row += fmt.Sprintf(" (bank %d:1)", p.game.bankTradeRatio(p.getPlayerID(), resourceType))
+		}
+		menu = append(menu, TextPart{Text: row})
 	}
-
-	return strings.Join(lines, "\n")
+	return menu
 }
 
 func (p *phaseTradeOffer) HelpText() string {
@@ -252,26 +241,19 @@ func (p *phaseTradeSelectReceive) BoardCursor() interface{} {
 	return nil
 }
 
-func (p *phaseTradeSelectReceive) Menu() string {
-	var lines []string
+func (p *phaseTradeSelectReceive) Menu() RichText {
 	player := &p.game.Players[p.getPlayerID()]
-
-	lines = append(lines, "What do you want to receive?")
-	lines = append(lines, "")
-
+	menu := plainText("What do you want to receive?\n")
 	for i, resourceType := range board.RESOURCE_TYPES {
-		amount := p.request[resourceType]
-
-		line := fmt.Sprintf("%s:  %d", resourceType, amount)
+		menu = append(menu, TextPart{Text: "\n"})
 		if i == p.selected {
-			line = player.Render("> ") + line
+			menu = append(menu, playerText(player, "> "))
 		} else {
-			line = "  " + line
+			menu = append(menu, TextPart{Text: "  "})
 		}
-		lines = append(lines, line)
+		menu = append(menu, TextPart{Text: fmt.Sprintf("%s:  %d", resourceType, p.request[resourceType])})
 	}
-
-	return strings.Join(lines, "\n")
+	return menu
 }
 
 func (p *phaseTradeSelectReceive) HelpText() string {
@@ -281,19 +263,19 @@ func (p *phaseTradeSelectReceive) HelpText() string {
 func (p *phaseTradeSelectReceive) validateAndExecuteTrade() Phase {
 	player := &p.game.Players[p.game.PlayerTurn]
 
-	if tradeType, offeredResource, requestedResource := p.isBankTrade(); tradeType == "bank" {
-		if player.Resources[offeredResource] < 4 {
+	if offeredResource, requestedResource, cost := p.bankTrade(); cost > 0 {
+		if player.Resources[offeredResource] < cost {
 			return PhaseIdleWithNotification(p.game, "Not enough resources for bank trade!")
 		}
 
-		player.Resources[offeredResource] -= 4
-		player.Resources[requestedResource]++
+		player.Resources[offeredResource] -= cost
+		received := p.request[requestedResource]
+		player.Resources[requestedResource] += received
 
-		p.game.LogAction(fmt.Sprintf("%s traded 4 %s for 1 %s with the bank",
-			player.RenderName(), offeredResource, requestedResource))
+		p.game.LogAction(player, " traded ", cost, " ", offeredResource, " for ", received, " ", requestedResource, " with the bank")
 
 		return PhaseIdleWithNotification(p.game,
-			fmt.Sprintf("Traded 4 %s for 1 %s!", offeredResource, requestedResource))
+			fmt.Sprintf("Traded %d %s for %d %s!", cost, offeredResource, received, requestedResource))
 	}
 
 	// Player-to-player trade: create a broadcast offer (TargetID = -1)
@@ -302,15 +284,16 @@ func (p *phaseTradeSelectReceive) validateAndExecuteTrade() Phase {
 			Offering:   p.offer,
 			Requesting: p.request,
 		}
-		p.game.LogAction(fmt.Sprintf("%s offered to trade %s",
-			player.RenderName(), offer.String()))
+		p.game.LogAction(player, " offered to trade ", offer.String())
 		return PhaseIdleWithNotification(p.game, "Trade offer created!")
 	}
 
 	return PhaseIdleWithNotification(p.game, "Not enough resources to make this offer!")
 }
 
-func (p *phaseTradeSelectReceive) isBankTrade() (string, board.ResourceType, board.ResourceType) {
+// bankTrade recognizes batches of one resource exchanged for another at an
+// available rate. A zero cost means the proposal belongs in the player pool.
+func (p *phaseTradeSelectReceive) bankTrade() (board.ResourceType, board.ResourceType, int) {
 	totalOffered := 0
 	offeredTypes := 0
 	var offeredResource board.ResourceType
@@ -333,11 +316,18 @@ func (p *phaseTradeSelectReceive) isBankTrade() (string, board.ResourceType, boa
 		}
 	}
 
-	if totalOffered == 4 && offeredTypes == 1 && totalRequested == 1 && requestedTypes == 1 {
-		return "bank", offeredResource, requestedResource
+	if offeredTypes == 1 && requestedTypes == 1 && offeredResource != requestedResource && totalOffered%totalRequested == 0 {
+		rate := totalOffered / totalRequested
+		// Standard 4:1 trades remain possible even when the player owns ports.
+		// Each port grants its own rate; a 2:1 port alone does not grant 3:1.
+		if rate == 4 ||
+			(rate == 3 && p.game.Board.HasPort(p.game.PlayerTurn, board.ResourceInvalid)) ||
+			(rate == 2 && p.game.Board.HasPort(p.game.PlayerTurn, offeredResource)) {
+			return offeredResource, requestedResource, totalOffered
+		}
 	}
 
-	return "unknown", 0, 0
+	return board.ResourceInvalid, board.ResourceInvalid, 0
 }
 
 // validateAndExecuteSpectatorTrade handles trade execution for spectators (no bank trades)
@@ -352,15 +342,15 @@ func (p *phaseTradeSelectReceive) validateAndExecuteSpectatorTrade() SpectatorPh
 			Offering:   p.offer,
 			Requesting: p.request,
 		}
-		p.game.LogAction(fmt.Sprintf("%s offered to trade %s",
-			player.RenderName(), offer.String()))
+		p.game.LogAction(player, " offered to trade ", offer.String())
 	}
 	return PhaseSpectatorIdle(p.game, playerID)
 }
 
 type phaseTradePool struct {
 	phaseWithOptions
-	offersSnapshot []*TradeOffer
+	offersSnapshot  []*TradeOffer
+	unavailableFrom int
 }
 
 // Phase for accepting offers made by non-turn holders.
@@ -379,7 +369,6 @@ func newPhaseTradePool(g *Game, playerID *int) *phaseTradePool {
 	} else {
 		currentPlayer = g.PlayerTurn
 	}
-	strikethrough := strikethroughStyle()
 
 	// Categorize offers into actionable and non-actionable
 	var actionable []*TradeOffer
@@ -403,13 +392,13 @@ func newPhaseTradePool(g *Game, playerID *int) *phaseTradePool {
 
 	// actionable offers
 	for _, offer := range actionable {
-		options = append(options, offer.RenderForPool(g, lipgloss.NewStyle()))
+		options = append(options, offer.String())
 		snapshot = append(snapshot, offer)
 	}
 
 	// non-actionable offers (strikethrough)
 	for _, offer := range nonActionable {
-		options = append(options, offer.RenderForPool(g, strikethrough))
+		options = append(options, offer.String())
 		snapshot = append(snapshot, offer)
 	}
 
@@ -423,7 +412,8 @@ func newPhaseTradePool(g *Game, playerID *int) *phaseTradePool {
 			playerID: playerID,
 			options:  options,
 		},
-		offersSnapshot: snapshot,
+		offersSnapshot:  snapshot,
+		unavailableFrom: len(actionable),
 	}
 }
 
@@ -458,12 +448,11 @@ func (p *phaseTradePool) confirmCommon() (poolConfirmOutcome, string) {
 		offerer := &p.game.Players[selected.OffererID]
 		acceptor := &p.game.Players[playerID]
 		if selected.executeTrade(playerID, p.game) {
-			p.game.LogAction(fmt.Sprintf("%s traded %s with %s",
-				acceptor.RenderName(), selected.String(), offerer.RenderName()))
+			p.game.LogAction(acceptor, " traded ", selected.String(), " with ", offerer)
 			return poolConfirmExit, "Trade completed successfully!"
 		}
 		// Only reason the trade can fail at this point
-		p.game.LogAction(fmt.Sprintf("%s's offer was a bluff!", offerer.RenderName()))
+		p.game.LogAction(offerer, "'s offer was a bluff!")
 		selected.Status = OfferIsRetracted
 		return poolConfirmExit, "Trade didn't work!"
 	default:
@@ -531,4 +520,18 @@ func (p *phaseTradePool) HelpText() string {
 	default:
 		return "This should be impossible"
 	}
+}
+
+// Keep offer ordering and selection in the phase, and style labels per viewer.
+func (p *phaseTradePool) Menu() RichText {
+	options := make([]RichText, len(p.options))
+	for i, offer := range p.offersSnapshot {
+		if offer == nil {
+			options[i] = plainText("Update")
+			continue
+		}
+		style := lipgloss.NewStyle().Strikethrough(i >= p.unavailableFrom)
+		options[i] = offer.textForPool(p.game, style)
+	}
+	return p.phaseWithOptions.menuOptions(options)
 }

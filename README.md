@@ -11,40 +11,43 @@
 
 # El Poblador - Settlers of Catan TUI
 
-[![builds.sr.ht status](https://builds.sr.ht/~vicho/el_poblador/commits/main/test.yml.svg)](https://builds.sr.ht/~vicho/el_poblador/commits/main/test.yml?)
+[![CI](https://github.com/VichoReyes/el-poblador/actions/workflows/ci.yml/badge.svg)](https://github.com/VichoReyes/el-poblador/actions/workflows/ci.yml)
 
 A terminal-based implementation of Settlers of Catan in Go.
 
 ![game screenshot](screenshot.jpg)
 
+**TLDR:** To play online, run `ssh catan.vichoreyes.cl -p 2222`
+
 ## Installation
 
-Download the latest release for your platform from [release builds](https://builds.sr.ht/~vicho/el_poblador/commits/main/release.yml). Alternatively, you can run `go install git.sr.ht/~vicho/el_poblador@latest`.
+Download the latest release for your platform from [GitHub Releases](https://github.com/VichoReyes/el-poblador/releases/latest). Alternatively, you can run `go install github.com/VichoReyes/el-poblador@main`.
 
-Another option is cloning the repo and building from [source](https://git.sr.ht/~vicho/el_poblador/refs). Or making an AUR package. Go wild.
+Another option is cloning the repo and building from [source](https://github.com/VichoReyes/el-poblador). Or making an AUR package. Go wild.
 
 ## Running the Project
 
-The examples use `go run main.go`, but if you have a compiled binary use that instead.
+The examples use `go run .`, but if you have a compiled binary use that instead.
 
-Run the main game with 3-4 players:
+Run the main game with 2-4 players:
 
 ```bash
-go run main.go new <player1> <player2> <player3> [player4]  # player names
+go run . new <player1> <player2> [player3] [player4]  # player names
 ```
 
 Load a saved game:
 
 ```bash
-go run main.go load <savefile>
+go run . load <savefile>
 ```
 
 **Controls:**
 - Arrow keys: Move cursor
 - Enter: Confirm action
 - Esc: Cancel action (not always available)
-- 1-4: Switch to specific player's perspective
-- 0: Switch back to current turn holder's perspective
+- e: **toggle emojis** on/off, because they may break alignment on some terminal emulators.
+- 1-4: Switch to specific player's perspective (only local play)
+- 0: Switch back to current turn holder's perspective (only local play)
 - Ctrl+C: Quit game without saving
 
 ## Online Multiplayer
@@ -52,18 +55,19 @@ go run main.go load <savefile>
 There's a hosted version, so you only need to connect to see players.
 
 ```bash
-$ ssh el-poblador.vichoreyes.cl -p 2222  # to see open lobbies
+$ ssh catan.vichoreyes.cl -p 2222  # to see open lobbies
 ```
 
 It's on GCP, as documented on
 [the deployment guide](deploy/gcp/README.md).
 
-Connections open a lobby browser. Use the arrow keys to select a lobby and
-Enter to join, or press `n` to create a named lobby.
-In a lobby, press Enter to signal you're ready and want the game to start (if the lobby has 3 players all ready, it won't wait for a 4th one).
+You can save and resume an online game. Resuming is done like so:
+```bash
+ssh -t -p 2222 yourname@catan.vichoreyes.cl resume YOUR_SAVE_CODE
+```
 
-Rejoining games already in
-progress is not supported yet.
+Note: saved games are deleted after 30 days to save space.
+Plus, I haven't yet committed to staying backwards-compatible with old game saves.
 
 ### Self host
 
@@ -85,10 +89,6 @@ Options for the server can be checked with
 ```
 $ go run . serve -help
 ```
-
-This feature is in its early stages and as such has a bunch of
-[rough edges](https://todo.sr.ht/~vicho/el_poblador?search=label%3A%22ssh%22).
-Do send patches or bug reports.
 
 ## License
 

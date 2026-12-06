@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"git.sr.ht/~vicho/el_poblador/board"
+	"github.com/VichoReyes/el-poblador/board"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -20,7 +20,7 @@ type Phase interface {
 type PhaseView interface {
 	MoveCursor(direction string)
 	HelpText() string
-	Menu() string
+	Menu() RichText
 }
 
 type EnterMode int
@@ -38,13 +38,6 @@ type SpectatorPhase interface {
 	PhaseView
 }
 
-func (g *Game) LogAction(action string) {
-	g.ActionLog = append([]string{action}, g.ActionLog...)
-	if len(g.ActionLog) > 15 {
-		g.ActionLog = g.ActionLog[:15]
-	}
-}
-
 // Main game state. Has mutex
 type Game struct {
 	m        sync.RWMutex
@@ -56,11 +49,17 @@ type Game struct {
 	// stacks backing the other players' states
 	spectatorPhaseStacks map[int][]SpectatorPhase
 	// who is the turn holder
-	PlayerTurn  int
-	DevCardDeck []DevCard
-	ActionLog   []string
-	TradeOffers []TradeOffer
-	shouldQuit  bool
+	PlayerTurn    int
+	DevCardDeck   []DevCard
+	ActionLog     []RichText
+	TradeOffers   []TradeOffer
+	shouldQuit    bool
+	saveHandler   func(*Game) (string, error)
+	saveNotice    string
+	finishHandler func(*Game, *Player)
+	// Player IDs of award holders; -1 means the award is unclaimed.
+	LongestRoadHolder int
+	LargestArmyHolder int
 }
 
 // reset states, and return first Phase of next turn
@@ -70,13 +69,17 @@ func (g *Game) NextTurn() Phase {
 	g.PlayerTurn++
 	g.PlayerTurn %= len(g.Players)
 	nextPlayer := &g.Players[g.PlayerTurn]
-	g.LogAction(fmt.Sprintf("Turn passed to %s", nextPlayer.RenderName()))
+	g.LogAction("Turn passed to ", nextPlayer)
+	if winner := g.CheckGameEnd(); winner != nil {
+		return PhaseGameEnd(g, winner)
+	}
 	return PhaseDiceRoll(g)
 }
 
 const sidebarWidth = 34
 
 type PrintOptions struct {
+	Renderer      *lipgloss.Renderer // nil uses the local terminal renderer
 	Width, Height int
 	// RequestPlayer is the player that the user is playing as.
 	// If nil, the game will render from the perspective of the turn holder.
@@ -104,15 +107,20 @@ func (g *Game) Print(opts PrintOptions) string {
 	if opts.Height == 0 {
 		opts.Height = 32
 	}
+	r := opts.Renderer
+	if r == nil {
+		r = lipgloss.DefaultRenderer()
+	}
 	playerPerspective := g.playerPerspective(opts.RequestPlayer)
-	margin := lipgloss.NewStyle().Margin(1)
+	margin := r.NewStyle().Margin(1)
 
-	help := g.helpText(opts.Width, playerPerspective)
-	sidebar := g.buildSidebar(playerPerspective, margin, opts.UseEmoji)
+	help := g.helpText(opts.Width, playerPerspective, r)
+	sidebar := g.buildSidebar(playerPerspective, margin, opts.UseEmoji, r)
 
 	// Construct BoardView from current phase cursor
 	view := board.BoardView{
 		UseEmoji: opts.UseEmoji,
+		Renderer: r,
 	}
 	phase := g.Phase()
 	if phase == nil {
@@ -143,7 +151,7 @@ func (g *Game) Print(opts PrintOptions) string {
 	}
 
 	actionLogStyle := margin.Border(lipgloss.NormalBorder()).Width(actionLogWidth).Height(boardHeight - actionLogDecor)
-	actionLogContent := strings.Join(g.ActionLog, "\n")
+	actionLogContent := g.renderActionLog(r)
 	actionLogRendered := actionLogStyle.Render(actionLogContent)
 
 	var layout string
@@ -167,12 +175,12 @@ func (g *Game) Print(opts PrintOptions) string {
 	}
 
 	availableHeight := opts.Height - lipgloss.Height(help)
-	mainContent := lipgloss.Place(opts.Width, availableHeight, lipgloss.Center, lipgloss.Center, layout)
+	mainContent := r.Place(opts.Width, availableHeight, lipgloss.Center, lipgloss.Center, layout)
 
 	return lipgloss.JoinVertical(lipgloss.Left, mainContent, help)
 }
 
-func (g *Game) buildSidebar(playerPerspective int, margin lipgloss.Style, useEmoji bool) string {
+func (g *Game) buildSidebar(playerPerspective int, margin lipgloss.Style, useEmoji bool, r *lipgloss.Renderer) string {
 	var dice string
 	if g.LastDice[0] != 0 {
 		dice = fmt.Sprintf("Dice: %d (%d + %d)", g.LastDice[0]+g.LastDice[1], g.LastDice[0], g.LastDice[1])
@@ -185,11 +193,11 @@ func (g *Game) buildSidebar(playerPerspective int, margin lipgloss.Style, useEmo
 	for i, player := range g.Players {
 		var name string
 		if i == playerPerspective {
-			name = fmt.Sprintf("%s (you)", player.Render(player.Name))
+			name = fmt.Sprintf("%s (you)", player.Render(player.Name, r))
 		} else {
-			name = player.Render(player.Name)
+			name = player.Render(player.Name, r)
 		}
-		info := player.Render(fmt.Sprintf(" has %d resources, %d dev cards", player.TotalResources(), player.TotalDevCards()))
+		info := player.Render(fmt.Sprintf(" has %d resources, %d dev cards", player.TotalResources(), len(player.HiddenDevCards)), r)
 		playerList = append(playerList, name, info)
 	}
 	otherPlayers := margin.Render(strings.Join(playerList, "\n"))
@@ -212,23 +220,23 @@ func (g *Game) buildSidebar(playerPerspective int, margin lipgloss.Style, useEmo
 		resourceRow.String(),
 		countRow.String(),
 		"",
-		fmt.Sprintf("Dev Cards: %d", myPlayer.TotalDevCards()),
+		fmt.Sprintf("Dev Cards: %d", len(myPlayer.HiddenDevCards)),
 	}
 	myResourcesStr := margin.Render(strings.Join(myResources, "\n"))
 
 	var phaseSidebar string
 	if playerPerspective == g.PlayerTurn {
 		if phase := g.Phase(); phase != nil {
-			phaseSidebar = margin.Render(phase.Menu())
+			phaseSidebar = margin.Render(phase.Menu().Render(r))
 		}
 	} else {
 		if spectatorPhase, ok := g.SpectatorPhase(playerPerspective); ok {
-			phaseSidebar = margin.Render(spectatorPhase.Menu())
+			phaseSidebar = margin.Render(spectatorPhase.Menu().Render(r))
 		}
 	}
 
 	sidebar := lipgloss.JoinVertical(lipgloss.Left, dice, otherPlayers, myResourcesStr, phaseSidebar)
-	return lipgloss.NewStyle().Width(sidebarWidth).Render(sidebar)
+	return r.NewStyle().Width(sidebarWidth).Render(sidebar)
 }
 
 func (g *Game) playerPerspective(requestPlayer *int) int {
@@ -239,28 +247,28 @@ func (g *Game) playerPerspective(requestPlayer *int) int {
 	}
 }
 
-func (g *Game) helpText(width int, playerPerspective int) string {
+func (g *Game) helpText(width int, playerPerspective int, r *lipgloss.Renderer) string {
 	turnPlayer := &g.Players[g.PlayerTurn]
 	var helpMsg string
 
 	if playerPerspective == g.PlayerTurn {
 		// Turn holder sees their phase help text
 		if phase := g.Phase(); phase != nil {
-			helpMsg = fmt.Sprintf("%s's turn. %s", turnPlayer.Render(turnPlayer.Name), phase.HelpText())
+			helpMsg = fmt.Sprintf("%s's turn. %s", turnPlayer.Render(turnPlayer.Name, r), phase.HelpText())
 		} else {
-			helpMsg = fmt.Sprintf("%s's turn.", turnPlayer.Render(turnPlayer.Name))
+			helpMsg = fmt.Sprintf("%s's turn.", turnPlayer.Render(turnPlayer.Name, r))
 		}
 	} else {
 		// Spectator sees their spectator phase help text
 		if spectatorPhase, ok := g.SpectatorPhase(playerPerspective); ok {
-			helpMsg = fmt.Sprintf("%s's turn. %s", turnPlayer.Render(turnPlayer.Name), spectatorPhase.HelpText())
+			helpMsg = fmt.Sprintf("%s's turn. %s", turnPlayer.Render(turnPlayer.Name, r), spectatorPhase.HelpText())
 		} else {
 			// No spectator phase yet (before dice roll)
-			helpMsg = fmt.Sprintf("%s's turn.", turnPlayer.Render(turnPlayer.Name))
+			helpMsg = fmt.Sprintf("%s's turn.", turnPlayer.Render(turnPlayer.Name, r))
 		}
 	}
 
-	renderedHelp := lipgloss.PlaceHorizontal(width, lipgloss.Center, helpMsg)
+	renderedHelp := r.NewStyle().Width(width).Align(lipgloss.Center).Render(helpMsg)
 	return renderedHelp
 }
 
@@ -287,8 +295,8 @@ func (g *Game) Start(playerNames []string) {
 }
 
 func (g *Game) StartOptions(playerNames []string, shufflePlayers, initBoard bool) {
-	if len(playerNames) < 3 || len(playerNames) > 4 {
-		panic("Game must have 3-4 players")
+	if len(playerNames) < 2 || len(playerNames) > 4 {
+		panic("Game must have 2-4 players")
 	}
 	if shufflePlayers {
 		rand.Shuffle(len(playerNames), func(i, j int) {
@@ -314,14 +322,19 @@ func (g *Game) StartOptions(playerNames []string, shufflePlayers, initBoard bool
 		}
 	}
 	g.PlayerTurn = 0
+	g.LongestRoadHolder = -1
+	g.LargestArmyHolder = -1
 	g.phaseStack = []Phase{PhaseInitialSettlements(g, true)}
 	g.DevCardDeck = shuffleDevCards()
-	g.ActionLog = make([]string, 0, 15)
+	g.ActionLog = make([]RichText, 0, 15)
 }
 
 func (g *Game) MoveCursor(direction string, requestPlayer *int) {
 	g.m.Lock()
 	defer g.m.Unlock()
+	if g.shouldQuit {
+		return
+	}
 	playerPerspective := g.playerPerspective(requestPlayer)
 
 	if playerPerspective == g.PlayerTurn {
@@ -358,6 +371,9 @@ func (g *Game) MoveCursorToPlaceSettlement() {
 func (g *Game) ConfirmAction(requestPlayer *int) {
 	g.m.Lock()
 	defer g.m.Unlock()
+	if g.shouldQuit {
+		return
+	}
 	playerPerspective := g.playerPerspective(requestPlayer)
 
 	if playerPerspective == g.PlayerTurn {
@@ -376,6 +392,9 @@ func (g *Game) ConfirmAction(requestPlayer *int) {
 func (g *Game) CancelAction(requestPlayer *int) {
 	g.m.Lock()
 	defer g.m.Unlock()
+	if g.shouldQuit {
+		return
+	}
 	playerPerspective := g.playerPerspective(requestPlayer)
 
 	if playerPerspective == g.PlayerTurn {
@@ -405,6 +424,7 @@ func (g *Game) applyTurnTransition(next Phase, mode EnterMode) {
 	if next == nil {
 		return
 	}
+	_, wasFinished := g.Phase().(*phaseGameEnd)
 	g.ensureTurnStack()
 	switch mode {
 	case EnterPush:
@@ -419,6 +439,9 @@ func (g *Game) applyTurnTransition(next Phase, mode EnterMode) {
 		g.phaseStack = []Phase{next}
 	default:
 		panic("unknown turn enter mode")
+	}
+	if ended, ok := g.Phase().(*phaseGameEnd); ok && !wasFinished && g.finishHandler != nil {
+		g.finishHandler(g, ended.winner)
 	}
 }
 
@@ -477,13 +500,12 @@ func (g *Game) getPlayerID(player *Player) int {
 	panic("Player not found")
 }
 
-// CheckGameEnd checks if any player has won and returns the winner, or nil if game continues
+// CheckGameEnd checks the turn holder: players can only win on their own turn,
+// even if another player's settlement transfers Longest Road to them.
 func (g *Game) CheckGameEnd() *Player {
-	for i := range g.Players {
-		player := &g.Players[i]
-		if player.VictoryPoints(g) >= 10 {
-			return player
-		}
+	player := &g.Players[g.PlayerTurn]
+	if player.VictoryPoints(g) >= 10 {
+		return player
 	}
 	return nil
 }
@@ -548,3 +570,17 @@ func (g *Game) AddTradeOffer(offererID, targetID int, offering, requesting map[b
 	g.TradeOffers = append(g.TradeOffers, offer)
 	return true
 }
+
+// SetSaveHandler configures remote persistence before publishing the game.
+// The handler executes with the game locked and must not call locking Game methods.
+func (g *Game) SetSaveHandler(handler func(*Game) (string, error)) { g.saveHandler = handler }
+
+func (g *Game) SaveNotice() string {
+	g.m.RLock()
+	defer g.m.RUnlock()
+	return g.saveNotice
+}
+
+// SetFinishHandler configures completion reporting before publishing the game.
+// The handler executes with the game locked and must not call locking Game methods.
+func (g *Game) SetFinishHandler(handler func(*Game, *Player)) { g.finishHandler = handler }

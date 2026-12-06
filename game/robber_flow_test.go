@@ -1,7 +1,7 @@
 package game
 
 import (
-	"git.sr.ht/~vicho/el_poblador/board"
+	"github.com/VichoReyes/el-poblador/board"
 	"testing"
 )
 
@@ -113,6 +113,9 @@ func TestKnightPlayLeadsToRobberPlacementAndPotentialSteal(t *testing.T) {
 	if !(afterVictim == beforeVictim-1 && afterThief == beforeThief+1) {
 		t.Fatalf("expected thief +1 and victim -1 resources, got thief %d->%d, victim %d->%d", beforeThief, afterThief, beforeVictim, afterVictim)
 	}
+	if want := current.Name + " stole a card from " + g.Players[victimIdx].Name; g.ActionLog[0].String() != want {
+		t.Fatalf("robber log = %q, want %q", g.ActionLog[0], want)
+	}
 }
 
 func TestMoveTileCursorHelpers(t *testing.T) {
@@ -186,5 +189,28 @@ func TestRobberCannotBePlacedOnSameTile(t *testing.T) {
 	currentPos := g.Board.GetRobber()
 	if currentPos != initialTile {
 		t.Fatalf("robber should not have moved from %v, but got %v", initialTile, currentPos)
+	}
+}
+
+func TestRobberExcludesTurnHolder(t *testing.T) {
+	g := &Game{}
+	g.Start([]string{"A", "B", "C"})
+	tile := board.TileCoord{X: 2, Y: 3}
+	g.Board.PlaceRobber(board.TileCoord{X: 2, Y: 5})
+	g.Board.Settlements = make(map[board.CrossCoord]int)
+	g.Players[g.PlayerTurn].AddResource(board.ResourceWheat)
+	for x := 0; x <= 5; x++ {
+		for y := 0; y <= 10; y++ {
+			cross, ok := board.NewCrossCoord(x, y)
+			if ok && isCrossAdjacentToTile(cross, tile) {
+				g.Board.Settlements[cross] = g.PlayerTurn
+			}
+		}
+	}
+	phase := PhasePlaceRobber(g, PhaseIdle(g)).(*phasePlaceRobber)
+	phase.tileCoord = tile
+	next, _ := phase.ConfirmTurn()
+	if _, ok := next.(*phaseIdle); !ok {
+		t.Fatalf("expected to skip stealing when only the turn holder is adjacent, got %T", next)
 	}
 }

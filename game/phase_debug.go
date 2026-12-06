@@ -2,7 +2,7 @@ package game
 
 import (
 	"fmt"
-	"git.sr.ht/~vicho/el_poblador/board"
+	"github.com/VichoReyes/el-poblador/board"
 )
 
 type phaseDebugTiles struct {
@@ -33,8 +33,8 @@ func (p *phaseDebugTiles) HelpText() string {
 	return fmt.Sprintf("Tile x=%v, y=%v", p.tileCoord.X, p.tileCoord.Y)
 }
 
-func (p *phaseDebugTiles) Menu() string {
-	return p.HelpText()
+func (p *phaseDebugTiles) Menu() RichText {
+	return plainText(p.HelpText())
 }
 
 func (p *phaseDebugTiles) ConfirmTurn() (Phase, EnterMode) {
@@ -69,8 +69,8 @@ func (p *phaseDebugCross) HelpText() string {
 	return fmt.Sprintf("Crossing x=%v, y=%v", p.crossCoord.X, p.crossCoord.Y)
 }
 
-func (p *phaseDebugCross) Menu() string {
-	return p.HelpText()
+func (p *phaseDebugCross) Menu() RichText {
+	return plainText(p.HelpText())
 }
 
 func (p *phaseDebugCross) ConfirmTurn() (Phase, EnterMode) {

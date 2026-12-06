@@ -1,8 +1,8 @@
 # El Poblador: release
 # Asciiverse release workflow (tag v* or run by hand with a tag)
 # Builds El Poblador for the Asciiverse catalog and as system packages.
-# Upstream (git.sr.ht/~vicho/el_poblador) builds on builds.sr.ht and has no
-# GitHub workflow, so nothing here replaces one.
+# Upstream (github.com/VichoReyes/el-poblador) has its own release.yml for
+# bare binaries and a ci.yml; this file takes the place of both here.
 #
 # For av: one archive per target, named <id>-<target>.tar.gz (Linux, macOS)
 # or .zip (Windows), plus a SHA256SUMS file, attached to a GitHub release
@@ -88,5 +88,5 @@ jobs:
         run: |
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "El Poblador $TAG" \
-                 --notes "El Poblador ${TAG%%-av.*} from git.sr.ht/~vicho/el_poblador, built for the Asciiverse catalog, with .deb, .rpm, .apk and Arch packages. Changes from upstream: see PATCHES.md."
+                 --notes "El Poblador ${TAG%%-av.*} from github.com/VichoReyes/el-poblador, built for the Asciiverse catalog, with .deb, .rpm, .apk and Arch packages. Changes from upstream: see PATCHES.md."
           gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
