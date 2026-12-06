@@ -6,7 +6,7 @@
 > av play el-poblador
 > ```
 >
-> It opens on a start screen: name three or four players, or continue a
+> It opens on a start screen: name two to four players, or continue a
 > saved game. The original README follows.
 
 # El Poblador - Settlers of Catan TUI
