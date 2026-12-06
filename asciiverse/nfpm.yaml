@@ -17,7 +17,7 @@ vendor: Asciiverse
 homepage: https://github.com/theasciiverse/el-poblador
 license: EUPL-1.2
 description: |
-  Island-settling board game for three or four players in the terminal.
+  Island-settling board game for two to four players in the terminal.
   Gather wood, brick, sheep, wheat and ore, trade with each other, build
   roads, settlements and cities, and be first to ten points. Hot-seat at
   one keyboard, or online over SSH. By Vicente Reyes, packaged by
