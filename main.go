@@ -25,16 +25,20 @@ func loadGameState(filename string) (*game.Game, error) {
 		return nil, fmt.Errorf("read failed: %w", err)
 	}
 
-	var g game.Game
+	g := &game.Game{}
 	decoder := gob.NewDecoder(bytes.NewReader(data))
-	if err := decoder.Decode(&g); err != nil {
-		return nil, fmt.Errorf("decoding failed: %w", err)
+	if err := decoder.Decode(g); err != nil {
+		old, oldErr := decodeOldSave(data)
+		if oldErr != nil {
+			return nil, fmt.Errorf("decoding failed: %w", err)
+		}
+		g = old
 	}
 
 	// Restore phase to PhaseDiceRoll
-	g.SetPhase(game.PhaseDiceRoll(&g))
+	g.SetPhase(game.PhaseDiceRoll(g))
 
-	return &g, nil
+	return g, nil
 }
 
 func printUsage() {
